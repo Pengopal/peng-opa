@@ -24,6 +24,17 @@ test("pages get the app, with security headers and without naming Express", asyn
   expect(res.headers["strict-transport-security"]).toContain("max-age=31536000");
 });
 
+test("only the landing page is open to search; app pages are noindex", async () => {
+  const landing = await request(app()).get("/");
+  expect(landing.status).toBe(200);
+  expect(landing.headers["x-robots-tag"]).toBeUndefined();
+  for (const path of ["/home", "/policies/abc", "/sign-in", "/invite/secret", "/no-such-page"]) {
+    const res = await request(app()).get(path);
+    expect(res.status, path).toBe(200);
+    expect(res.headers["x-robots-tag"], path).toBe("noindex");
+  }
+});
+
 test("scanners asking for secrets and server files get a 404, not the app", async () => {
   for (const path of ["/.env", "/portal/.env", "/.git/config", "/wp-login.php", "/service-account.json", "/assets/missing.js"]) {
     const res = await request(app()).get(path);
