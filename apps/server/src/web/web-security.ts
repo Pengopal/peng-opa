@@ -39,9 +39,13 @@ export function useSecurityHeaders(server: express.Express) {
 // A name with an extension, or any dotfile path: a file that isn't there, not a page of the app.
 const FILE_LIKE = /\.[A-Za-z0-9]+$|\/\./;
 
+/** The only page search engines may index: the landing page. Everything else is the signed-in app. */
+const INDEXABLE = new Set(["/"]);
+
 /**
  * Serves the built web app. Unknown page paths get index.html, where the router shows its own
  * "Page not found"; a missing file (/.env, /wp-login.php, /app.js.map) is a plain 404.
+ * Every page but the landing page is sent with "X-Robots-Tag: noindex", since they share its HTML.
  */
 export function serveWebApp(server: express.Express, dist: string, apiPaths: RegExp) {
   // Read once: the page routes then never touch the disk.
@@ -50,6 +54,7 @@ export function serveWebApp(server: express.Express, dist: string, apiPaths: Reg
   server.get("{*splat}", (req, res, next) => {
     if (apiPaths.test(req.path)) return next();
     if (FILE_LIKE.test(req.path)) return res.status(404).type("text/plain").send("Not found");
+    if (!INDEXABLE.has(req.path)) res.set("X-Robots-Tag", "noindex");
     res.type("html").send(indexHtml);
   });
 }

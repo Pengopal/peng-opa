@@ -1,6 +1,7 @@
 User-agent: *
 Allow: /
-Disallow: /home
-Disallow: /policies
-Disallow: /activity
-Disallow: /settings
+Disallow: /api/
+Disallow: /v1/
+
+# App pages are crawlable so search engines can see their "X-Robots-Tag: noindex" header.
+Sitemap: https://opa.pengopal.com/sitemap.xml
