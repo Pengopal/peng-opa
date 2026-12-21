@@ -72,42 +72,83 @@ jobs:
       group: vercel-production
       cancel-in-progress: false
     env:
+      VERCEL_CLI: vercel@69.6.1
       VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
-      APP_URL: ${{ vars.APP_URL }}
     steps:
       - uses: actions/checkout@v4
       - name: Check deploy settings
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+          DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          OPA_TOKEN: ${{ secrets.OPA_TOKEN }}
+          APP_URL: ${{ vars.APP_URL }}
         run: |
-          for name in VERCEL_TOKEN DATABASE_URL VERCEL_ORG_ID VERCEL_PROJECT_ID; do
-            test -n "${!name}" || { echo "::error::$name is empty: add it to the production environment (see docs/DEPLOY.md)"; exit 1; }
+          missing=0
+          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID DIRECT_DATABASE_URL DATABASE_URL BETTER_AUTH_SECRET OPA_TOKEN APP_URL; do
+            test -n "${!name}" || { echo "::error::$name is empty: add it to the production environment (see docs/DEPLOY.md)"; missing=1; }
           done
+          exit $missing
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter server...
+      - name: Copy the app's settings to Vercel
+        # GitHub's production environment is the one place to edit them. Empty ones are skipped, not removed from Vercel.
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          OPA_TOKEN: ${{ secrets.OPA_TOKEN }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          TENANTRY_CLIENT_SECRET: ${{ secrets.TENANTRY_CLIENT_SECRET }}
+          APP_URL: ${{ vars.APP_URL }}
+          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+          MAIL_FROM: ${{ vars.MAIL_FROM }}
+          TENANTRY_ISSUER: ${{ vars.TENANTRY_ISSUER }}
+          TENANTRY_CLIENT_ID: ${{ vars.TENANTRY_CLIENT_ID }}
+          POSTHOG_KEY: ${{ vars.POSTHOG_KEY }}
+          DEMO_PUBLIC: ${{ vars.DEMO_PUBLIC }}
+          RATE_LIMIT_RPS: ${{ vars.RATE_LIMIT_RPS }}
+        run: |
+          set -o pipefail
+          for name in DATABASE_URL BETTER_AUTH_SECRET OPA_TOKEN APP_URL GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET \
+            RESEND_API_KEY MAIL_FROM TENANTRY_ISSUER TENANTRY_CLIENT_ID TENANTRY_CLIENT_SECRET \
+            POSTHOG_KEY DEMO_PUBLIC RATE_LIMIT_RPS; do
+            if test -n "${!name}"; then printf '%s=%s\n' "$name" "${!name}"; fi
+          done | npx --yes "$VERCEL_CLI" env set --file - --environment production --type secret --force --token "$VERCEL_TOKEN"
       - name: Apply database migrations
         env:
           DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
         run: pnpm --filter server db:deploy
       - name: Deploy to Vercel
+        id: deploy
         # Builds on Vercel, prints the build log, and fails the job if the build fails.
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: npx --yes vercel@69.6.1 deploy --prod --yes --logs --token "$VERCEL_TOKEN"
-      - name: Wait for /health
-        if: env.APP_URL != ''
         run: |
-          for i in $(seq 1 30); do
-            body=$(curl -fsS "$APP_URL/health" || true)
+          set -o pipefail
+          npx --yes "$VERCEL_CLI" deploy --prod --yes --logs --token "$VERCEL_TOKEN" | tee deploy.out
+          url=$(grep -oE 'https://[A-Za-z0-9.-]+\.vercel\.app' deploy.out | tail -n 1)
+          test -n "$url" || { echo "::error::Vercel did not print the deployment's address"; exit 1; }
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Wait for /health
+        # Asks the new deployment itself, so it works before the domain points at Vercel. "vercel curl" gets past
+        # Deployment Protection, which covers these addresses by default.
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOYMENT: ${{ steps.deploy.outputs.url }}
+        run: |
+          for i in $(seq 1 18); do
+            body=$(npx --yes "$VERCEL_CLI" curl /health --deployment "$DEPLOYMENT" --yes --token "$VERCEL_TOKEN" -- --silent --max-time 30 || true)
             echo "$body"
-            echo "$body" | grep -q '"db":"ok"' && echo "$body" | grep -q '"opa":"ok"' && exit 0
+            if grep -q '"db":"ok"' <<<"$body" && grep -q '"opa":"ok"' <<<"$body"; then exit 0; fi
             sleep 10
           done
-          echo "::error::$APP_URL/health did not report db and opa ok within 5 minutes"
+          echo "::error::$DEPLOYMENT/health did not report db and opa ok"
           exit 1
