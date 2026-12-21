@@ -1,11 +1,12 @@
+import request from "supertest";
 import type { INestApplication } from "@nestjs/common";
 import { sampleRuleSet } from "@peng/shared";
 import { OPA_GATEWAY, OpaGateway } from "../src/opa-gateway/opa-gateway.js";
 import { OpaSyncService } from "../src/opa-gateway/opa-sync.service.js";
-import { opaNames, draftNames } from "../src/rego-compiler/naming.js";
-import { startTestStack, TestStack } from "./support/stack.js";
+import { draftNames } from "../src/rego-compiler/naming.js";
+import { startTestOpa, startTestStack, TestStack } from "./support/stack.js";
 import { createTestApp } from "./support/app.js";
-import { signUpWithWorkspace } from "./support/users.js";
+import { liveWorkspace } from "./support/fixtures.js";
 
 const goldOrder = { customer: { tier: "gold" }, order: { total: 600 } };
 
@@ -26,52 +27,46 @@ describe("OPA sync", () => {
     await stack?.stop();
   });
 
-  async function livePolicy(key: string) {
-    const o = await signUpWithWorkspace(app);
-    const ws = (r: ReturnType<typeof o.agent.get>) => r.set("x-workspace-id", o.workspaceId);
-    const p = await ws(o.agent.post("/api/policies")).send({ key, name: key, ruleSet: sampleRuleSet() });
-    await ws(o.agent.post(`/api/policies/${p.body.id}/publish`)).send({});
-    return { o, ws, id: p.body.id as string, names: opaNames(o.shortId, key) };
-  }
+  const decide = (w: Awaited<ReturnType<typeof liveWorkspace>>, on = app) =>
+    request(on.getHttpServer()).post(`/v1/decide/${w.policyKey}`).set("Authorization", `Bearer ${w.apiKey}`).send({ input: goldOrder });
 
-  it("recovers_after_opa_restart: live policies are pushed back", async () => {
-    const { names } = await livePolicy("restart-me");
+  it("recovers after an OPA restart without failing a decision", async () => {
+    const w = await liveWorkspace(app, "restart-me");
+    expect((await decide(w)).body.allowed).toBe(true);
     await stack.killOpa();
     await stack.startOpa(); // a fresh OPA has no policies
-    expect(await opa.evaluate(names.dataPath, goldOrder)).toBeUndefined();
-
-    await sync.syncAll();
-    expect((await opa.evaluate(names.dataPath, goldOrder))?.allowed).toBe(true);
+    const res = await decide(w);
+    expect(res.status).toBe(200);
+    expect(res.body.allowed).toBe(true);
   });
 
-  it("removes orphaned and paused modules and repairs a changed module", async () => {
-    const live = await livePolicy("keep-me");
-    const paused = await livePolicy("pause-me");
-    await paused.ws(paused.o.agent.post(`/api/policies/${paused.id}/pause`)).send({});
+  it("two copies, each with its own OPA: a publish on one is used by the other at once", async () => {
+    const otherOpa = await startTestOpa();
+    const other = await createTestApp(stack, { OPA_URL: otherOpa.url, OPA_TOKEN: otherOpa.token });
+    try {
+      const w = await liveWorkspace(app, "two-copies");
+      expect((await decide(w, other)).body.outcomes).toEqual({ discount: 15 });
 
-    await opa.upsertPolicy(paused.names.policyId, `package ${paused.names.packageName}\nimport rego.v1\nx := 1\n`); // stray copy
-    await opa.upsertPolicy("t_gone00/old", "package t_gone00.old\nimport rego.v1\nx := 1\n"); // workspace no longer exists
-    await opa.upsertPolicy(live.names.policyId, `package ${live.names.packageName}\nimport rego.v1\ndecision := {"allowed": false}\n`); // tampered
+      const v2 = sampleRuleSet();
+      v2.rules[0].result.outcomes.discount = 20;
+      await w.ws(w.agent.put(`/api/policies/${w.policyId}/draft`)).send({ ruleSet: v2 });
+      await w.ws(w.agent.post(`/api/policies/${w.policyId}/publish`)).send({});
 
-    await sync.syncAll();
-    const ids = await opa.listPolicyIds("t_");
-    expect(ids).toContain(live.names.policyId);
-    expect(ids).not.toContain(paused.names.policyId);
-    expect(ids).not.toContain("t_gone00/old");
-    expect((await opa.evaluate(live.names.dataPath, goldOrder))?.allowed).toBe(true);
+      const res = await decide(w, other);
+      expect(res.body).toMatchObject({ outcomes: { discount: 20 }, policy: { version: 2 } });
+    } finally {
+      await other.close();
+      await otherOpa.kill();
+    }
   });
 
   it("sweeps Try-it drafts unused for over an hour", async () => {
-    const { o } = await livePolicy("drafty");
-    const fresh = draftNames(o.shortId, "fresh1");
-    const stale = draftNames(o.shortId, "stale1");
+    const [fresh, stale] = [draftNames("sweep1", "fresh1"), draftNames("sweep1", "stale1")];
     for (const d of [fresh, stale]) await opa.upsertPolicy(d.policyId, `package ${d.packageName}\nimport rego.v1\nx := 1\n`);
     sync.markDraftUsed(fresh.policyId);
     sync.markDraftUsed(stale.policyId, Date.now() - 61 * 60_000);
 
-    await sync.syncAll();
-    const ids = await opa.listPolicyIds(`t_${o.shortId}/`);
-    expect(ids).toContain(fresh.policyId);
-    expect(ids).not.toContain(stale.policyId);
+    await sync.sweepDrafts();
+    expect(await opa.listPolicyIds("t_sweep1/")).toEqual([fresh.policyId]);
   });
 });

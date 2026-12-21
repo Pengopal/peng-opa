@@ -11,3 +11,4 @@ test-results/
 tools/
 packages/*/src/**/*.js
 .claude/
+.vercel

@@ -1,28 +1,30 @@
-import { Inject, Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from "@nestjs/common";
-import { createHash } from "node:crypto";
+import { Inject, Injectable, OnApplicationBootstrap, OnApplicationShutdown } from "@nestjs/common";
+import { KeyedLock } from "../common/keyed-lock.js";
 import { PrismaService } from "../prisma/prisma.service.js";
-import { opaNames } from "../rego-compiler/naming.js";
 import { OPA_GATEWAY, OpaGateway } from "./opa-gateway.js";
-import { OpaUnavailableError } from "./errors.js";
 
-const SYNC_EVERY_MS = 60_000;
-const HEALTH_EVERY_MS = 5_000;
+const SWEEP_EVERY_MS = 10 * 60_000;
 const DRAFT_TTL_MS = 60 * 60_000;
 
-const hash = (rego: string) => createHash("sha256").update(rego).digest("hex");
+/** The live version a decision must be made with, as just read from the database. */
+export interface LiveVersion {
+  id: string;
+  policyId: string;
+  number: number;
+}
 
 /**
- * Keeps OPA equal to the database: pushes every LIVE policy whose module is missing or differs,
- * and removes t_* modules of deleted or paused policies and drafts unused for an hour.
- * Runs at startup, every 60 s, and as soon as OPA becomes healthy again.
+ * Keeps this copy's OPA on the versions the database says are live. Each running copy of the server has
+ * its own OPA, so a policy is loaded when a decision first needs it, and again when its live version has
+ * moved on (published here or by another copy). Nothing runs on a timer against the database: an idle
+ * server leaves it alone, so a serverless Postgres can go to sleep.
  */
 @Injectable()
 export class OpaSyncService implements OnApplicationBootstrap, OnApplicationShutdown {
-  private readonly logger = new Logger(OpaSyncService.name);
+  private readonly loaded = new Map<string, LiveVersion>();
+  private readonly lock = new KeyedLock();
   private readonly draftsUsedAt = new Map<string, number>();
-  private timers: NodeJS.Timeout[] = [];
-  private running?: Promise<{ pushed: number; deleted: number }>;
-  private healthy = true;
+  private timer?: NodeJS.Timeout;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -30,14 +32,28 @@ export class OpaSyncService implements OnApplicationBootstrap, OnApplicationShut
   ) {}
 
   onApplicationBootstrap() {
-    void this.syncAll().catch(() => undefined);
-    this.timers.push(setInterval(() => void this.syncAll().catch(() => undefined), SYNC_EVERY_MS));
-    this.timers.push(setInterval(() => void this.watchHealth(), HEALTH_EVERY_MS));
-    this.timers.forEach((t) => t.unref());
+    this.timer = setInterval(() => void this.sweepDrafts().catch(() => undefined), SWEEP_EVERY_MS);
+    this.timer.unref();
   }
 
   onApplicationShutdown() {
-    this.timers.forEach(clearInterval);
+    clearInterval(this.timer);
+  }
+
+  /** Load `live` into OPA unless it, or a newer version of the same policy, is already there. */
+  async ensureLive(opaPolicyId: string, live: LiveVersion): Promise<void> {
+    if (this.isLoaded(opaPolicyId, live)) return;
+    await this.lock.run(opaPolicyId, async () => {
+      if (this.isLoaded(opaPolicyId, live)) return;
+      const { rego } = await this.prisma.unscoped.policyVersion.findUniqueOrThrow({ where: { id: live.id }, select: { rego: true } });
+      await this.opa.upsertPolicy(opaPolicyId, rego);
+      this.loaded.set(opaPolicyId, live);
+    });
+  }
+
+  /** OPA may no longer hold what was loaded (it restarted, or a publish failed part-way): load it again next time. */
+  forget(opaPolicyId: string) {
+    this.loaded.delete(opaPolicyId);
   }
 
   /** Record that a Try-it draft module was just used, so the sweep keeps it for an hour. */
@@ -45,64 +61,18 @@ export class OpaSyncService implements OnApplicationBootstrap, OnApplicationShut
     this.draftsUsedAt.set(opaPolicyId, at);
   }
 
-  /** One sync pass; concurrent callers share the pass in flight. */
-  syncAll(): Promise<{ pushed: number; deleted: number }> {
-    this.running ??= this.pass().finally(() => (this.running = undefined));
-    return this.running;
-  }
-
-  private async pass() {
-    let loaded: { id: string; raw: string }[];
-    try {
-      loaded = await this.opa.listPolicies("t_");
-    } catch (e) {
-      if (e instanceof OpaUnavailableError) return { pushed: 0, deleted: 0 };
-      throw e;
-    }
-    const loadedHash = new Map(loaded.map((p) => [p.id, hash(p.raw)]));
-
-    const policies = await this.prisma.unscoped.policy.findMany({
-      select: { key: true, status: true, liveVersionId: true, workspace: { select: { shortId: true } } },
-    });
-    const liveVersions = new Map(
-      (
-        await this.prisma.unscoped.policyVersion.findMany({
-          where: { id: { in: policies.filter((p) => p.status === "LIVE" && p.liveVersionId).map((p) => p.liveVersionId!) } },
-          select: { id: true, rego: true },
-        })
-      ).map((v) => [v.id, v.rego]),
-    );
-
-    const keep = new Set<string>();
-    let pushed = 0;
-    for (const p of policies) {
-      const id = opaNames(p.workspace.shortId, p.key).policyId;
-      if (p.status === "DRAFT") keep.add(id); // may be mid-way through its first publish
-      if (p.status !== "LIVE" || !p.liveVersionId) continue;
-      keep.add(id);
-      const rego = liveVersions.get(p.liveVersionId);
-      if (rego !== undefined && loadedHash.get(id) !== hash(rego)) {
-        await this.opa.upsertPolicy(id, rego);
-        pushed++;
-      }
-    }
-
-    const now = Date.now();
-    let deleted = 0;
-    for (const { id } of loaded) {
-      if (keep.has(id)) continue;
-      if (id.includes("/_draft_") && now - (this.draftsUsedAt.get(id) ?? 0) < DRAFT_TTL_MS) continue;
+  /** Remove Try-it drafts unused for an hour. */
+  async sweepDrafts(now = Date.now()): Promise<void> {
+    for (const [id, usedAt] of this.draftsUsedAt) {
+      if (now - usedAt < DRAFT_TTL_MS) continue;
       await this.opa.deletePolicy(id);
       this.draftsUsedAt.delete(id);
-      deleted++;
     }
-    if (pushed || deleted) this.logger.log(`OPA sync: pushed ${pushed}, removed ${deleted}`);
-    return { pushed, deleted };
   }
 
-  private async watchHealth() {
-    const ok = await this.opa.health();
-    if (ok && !this.healthy) void this.syncAll().catch(() => undefined);
-    this.healthy = ok;
+  private isLoaded(opaPolicyId: string, live: LiveVersion): boolean {
+    const have = this.loaded.get(opaPolicyId);
+    // Version numbers only grow, so a request that read the previous version never puts it back.
+    return !!have && have.policyId === live.policyId && have.number >= live.number;
   }
 }

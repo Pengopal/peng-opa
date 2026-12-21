@@ -16,7 +16,8 @@ the [build log](superpowers/build-log-2026-11-11.md).
 | Issue | Effect |
 |---|---|
 | Policy keys may start with `-` or a digit | Rare clashes between generated OPA package names (for example `1abc` and `p-1abc`) |
-| A publish landing during a sync pass | The 60-second sync can briefly re-push the previous version; the next pass corrects it |
+| Rate limits with several copies of the server | Each copy counts on its own, so a workspace can go over `RATE_LIMIT_RPS` |
+| Two copies publishing the same policy at the same moment | One of the two publishes can fail and has to be repeated |
 | Saving while a save is already in flight | `flush()` in the editor doesn't wait for the in-flight save, so a publish immediately after typing may miss the last keystrokes |
 | Reopening the Publish dialog | Shows the previous change summary for a moment while it refreshes |
 | "Try the live demo" failing | If the public demo can't sign in, the sign-in page shows no error message |

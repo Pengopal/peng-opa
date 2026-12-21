@@ -29,6 +29,7 @@ export interface DecideTarget {
 interface LivePolicy {
   id: string;
   key: string;
+  versionId: string;
   versionNumber: number;
   ruleSet: RuleSet;
 }
@@ -64,7 +65,7 @@ export class DecideService {
         if (this.ruleSets.size > 500) this.ruleSets.clear();
         this.ruleSets.set(p.liveVersionId, ruleSet);
       }
-      return { id: p.id, key: p.key, versionNumber: v.number, ruleSet };
+      return { id: p.id, key: p.key, versionId: p.liveVersionId, versionNumber: v.number, ruleSet };
     });
   }
 
@@ -80,19 +81,25 @@ export class DecideService {
 
   /** Evaluate one input against an already-loaded live policy and record it. */
   async evaluate(target: DecideTarget, policy: LivePolicy, input: unknown, missingFields: string[], source: DecisionSource): Promise<DecideResponse> {
-    const started = performance.now();
+    const names = opaNames(target.workspaceShortId, policy.key);
+    const live = { id: policy.versionId, policyId: policy.id, number: policy.versionNumber };
+    let started = 0;
     let decision;
     try {
-      decision = await this.opa.evaluate(opaNames(target.workspaceShortId, policy.key).dataPath, input);
+      await this.sync.ensureLive(names.policyId, live);
+      started = performance.now();
+      decision = await this.opa.evaluate(names.dataPath, input);
+      if (!decision) {
+        // Loaded before but gone now (OPA restarted): load it again once.
+        this.sync.forget(names.policyId);
+        await this.sync.ensureLive(names.policyId, live);
+        decision = await this.opa.evaluate(names.dataPath, input);
+      }
     } catch (e) {
       if (e instanceof OpaUnavailableError) throw new PublicApiError("engine_unavailable", ENGINE_DOWN);
       throw e;
     }
-    if (!decision) {
-      // Live in the database but not loaded in OPA (e.g. OPA just restarted): repair and ask to retry.
-      void this.sync.syncAll().catch(() => undefined);
-      throw new PublicApiError("engine_unavailable", ENGINE_DOWN);
-    }
+    if (!decision) throw new PublicApiError("engine_unavailable", ENGINE_DOWN);
     const latencyMs = Math.round(performance.now() - started);
     const ruleLabel = decision.rule ? (policy.ruleSet.rules.find((r) => r.id === decision.rule)?.label ?? decision.rule) : null;
     const response: DecideResponse = {

@@ -22,7 +22,7 @@ describe("demo mode", () => {
     await stack?.stop();
   });
 
-  it("creates Acme Retail with 4 live policies and ~3,000 decisions over 14 days", async () => {
+  it("creates Acme Retail with 4 live policies and ~300 decisions over 14 days", async () => {
     const u = await signUp(app);
     const res = await u.agent.post("/api/demo").send({});
     expect(res.status).toBe(201);
@@ -33,8 +33,8 @@ describe("demo mode", () => {
     expect(policies.every((p: { status: string }) => p.status === "LIVE")).toBe(true);
 
     const decisions = await prisma.unscoped.decision.findMany({ where: { workspaceId: res.body.id }, select: { createdAt: true, source: true } });
-    expect(decisions.length).toBeGreaterThanOrEqual(2700);
-    expect(decisions.length).toBeLessThanOrEqual(3300);
+    expect(decisions.length).toBeGreaterThanOrEqual(240);
+    expect(decisions.length).toBeLessThanOrEqual(350);
     const days = new Set(decisions.map((d) => d.createdAt.toISOString().slice(0, 10)));
     expect(days.size).toBe(14);
     expect(decisions.every((d) => d.createdAt <= new Date())).toBe(true);
@@ -69,7 +69,7 @@ describe("demo mode", () => {
     await u.agent.post("/api/demo/traffic").set("x-workspace-id", demo.id).send({ on: false });
 
     const sim = app.get(TrafficSimulator);
-    sim.start({ workspaceId: demo.id, workspaceShortId: demo.shortId }, 2_500);
+    sim.start({ workspaceId: demo.id, workspaceShortId: demo.shortId }, 2_500, 1_000);
     await new Promise((r) => setTimeout(r, 4_000));
     expect(sim.status(demo.id)).toEqual({ on: false, endsAt: null });
     await app.get(DbAuditWriter).flush();

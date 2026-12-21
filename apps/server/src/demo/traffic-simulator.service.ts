@@ -4,7 +4,7 @@ import { DecideService, DecideTarget } from "../decisions/decide.service.js";
 import { templateById } from "../templates/definitions/index.js";
 
 export const TRAFFIC_DURATION_MS = 10 * 60_000;
-const EVERY_MS = 1_000;
+const EVERY_MS = 3_000;
 
 interface Run {
   interval: NodeJS.Timeout;
@@ -12,7 +12,7 @@ interface Run {
   endsAt: Date;
 }
 
-/** Sends ~1 request/s through the real decision path (source DEMO) for a demo workspace; stops itself. */
+/** Sends a request every 3 s through the real decision path (source DEMO) for a demo workspace; stops itself. */
 @Injectable()
 export class TrafficSimulator implements OnApplicationShutdown {
   private readonly logger = new Logger(TrafficSimulator.name);
@@ -23,9 +23,9 @@ export class TrafficSimulator implements OnApplicationShutdown {
     private readonly decide: DecideService,
   ) {}
 
-  start(target: DecideTarget, durationMs = TRAFFIC_DURATION_MS) {
+  start(target: DecideTarget, durationMs = TRAFFIC_DURATION_MS, everyMs = EVERY_MS) {
     this.stop(target.workspaceId);
-    const interval = setInterval(() => void this.tick(target), EVERY_MS);
+    const interval = setInterval(() => void this.tick(target), everyMs);
     const stopAt = setTimeout(() => this.stop(target.workspaceId), durationMs);
     interval.unref();
     stopAt.unref();

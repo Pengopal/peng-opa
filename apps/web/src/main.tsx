@@ -5,11 +5,13 @@ import { RouterProvider } from "@tanstack/react-router";
 import { api, setOnUnauthorized } from "@/lib/api";
 import { startAnalytics } from "@/lib/analytics";
 import type { PublicConfig } from "@/lib/config";
+import { pauseRefreshWhenIdle } from "@/lib/idle";
 import { applyTheme, readTheme } from "@/lib/theme";
 import { router } from "./router";
 import "./index.css";
 
 applyTheme(readTheme());
+pauseRefreshWhenIdle();
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, retry: 1 } } });
 setOnUnauthorized(() => {

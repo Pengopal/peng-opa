@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { diffRuleSets, emptyRuleSet, validateRuleSet, type RuleSet } from "@peng/shared";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { OPA_GATEWAY, OpaGateway } from "../opa-gateway/opa-gateway.js";
+import { OpaSyncService } from "../opa-gateway/opa-sync.service.js";
 import { OpaCompileError, OpaUnavailableError } from "../opa-gateway/errors.js";
 import { compileRuleSet } from "../rego-compiler/compile.js";
 import { opaNames } from "../rego-compiler/naming.js";
@@ -30,6 +31,7 @@ export class PublishingService {
     private readonly prisma: PrismaService,
     private readonly policies: PoliciesService,
     private readonly events: PolicyEventsService,
+    private readonly sync: OpaSyncService,
     @Inject(OPA_GATEWAY) private readonly opa: OpaGateway,
   ) {}
 
@@ -128,6 +130,7 @@ export class PublishingService {
     try {
       await this.opa.upsertPolicy(names.policyId, rego);
     } catch (e) {
+      this.sync.forget(names.policyId); // a timed-out push may still have landed
       if (e instanceof OpaCompileError) throw new UnprocessableEntityException({ message: "The policy engine rejected this policy", issues: [], engine: e.messages });
       if (e instanceof OpaUnavailableError) throw new ServiceUnavailableException(ENGINE_DOWN);
       throw e;
@@ -149,9 +152,10 @@ export class PublishingService {
       });
       return { version: number };
     } catch (e) {
-      // OPA already has the new module; put the previous live one back (sync repairs it otherwise).
+      // OPA already has the new module; put the previous live one back (the next decision reloads it otherwise).
       if (previous) await this.opa.upsertPolicy(names.policyId, previous.rego).catch(() => undefined);
       else await this.opa.deletePolicy(names.policyId).catch(() => undefined);
+      this.sync.forget(names.policyId);
       throw e;
     }
   }

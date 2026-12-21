@@ -17,7 +17,8 @@ const CSP = [
   "form-action 'self'",
 ].join("; ");
 
-const SECURITY_HEADERS: Record<string, string> = {
+/** On Vercel the web app is served without this server, so vercel.json repeats these (a test keeps them equal). */
+export const SECURITY_HEADERS: Record<string, string> = {
   "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
