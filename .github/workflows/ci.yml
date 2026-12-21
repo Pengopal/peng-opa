@@ -127,28 +127,20 @@ jobs:
           DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
         run: pnpm --filter server db:deploy
       - name: Deploy to Vercel
-        id: deploy
         # Builds on Vercel, prints the build log, and fails the job if the build fails.
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: |
-          set -o pipefail
-          npx --yes "$VERCEL_CLI" deploy --prod --yes --logs --token "$VERCEL_TOKEN" | tee deploy.out
-          url=$(grep -oE 'https://[A-Za-z0-9.-]+\.vercel\.app' deploy.out | tail -n 1)
-          test -n "$url" || { echo "::error::Vercel did not print the deployment's address"; exit 1; }
-          echo "url=$url" >> "$GITHUB_OUTPUT"
+        run: npx --yes "$VERCEL_CLI" deploy --prod --yes --logs --token "$VERCEL_TOKEN"
       - name: Wait for /health
-        # Asks the new deployment itself, so it works before the domain points at Vercel. "vercel curl" gets past
-        # Deployment Protection, which covers these addresses by default.
+        # On the public address: the deployment's own address is behind Vercel's login.
         env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          DEPLOYMENT: ${{ steps.deploy.outputs.url }}
+          APP_URL: ${{ vars.APP_URL }}
         run: |
           for i in $(seq 1 18); do
-            body=$(npx --yes "$VERCEL_CLI" curl /health --deployment "$DEPLOYMENT" --yes --token "$VERCEL_TOKEN" -- --silent --max-time 30 || true)
+            body=$(curl -sS --max-time 30 "$APP_URL/health" || true)
             echo "$body"
             if grep -q '"db":"ok"' <<<"$body" && grep -q '"opa":"ok"' <<<"$body"; then exit 0; fi
             sleep 10
           done
-          echo "::error::$DEPLOYMENT/health did not report db and opa ok"
+          echo "::error::$APP_URL/health did not report db and opa ok"
           exit 1
