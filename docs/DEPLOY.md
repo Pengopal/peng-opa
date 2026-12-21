@@ -17,8 +17,8 @@ runs without it.
 
 ## 1. Create the database
 
-1. In Neon, create a project in the same region as the Vercel functions. Vercel's default is `iad1` (Washington, D.C.),
-   which is Neon's **AWS US East 1**.
+1. In Neon, create a project in **AWS Europe Central 1 (Frankfurt)**. The server runs next to it: `regions` in
+   `vercel.json` is `fra1`, also Frankfurt. Keep the two together, since every request makes several database queries.
 2. Copy both connection strings from **Connect**:
    - **pooled** (host contains `-pooler`): used by the running app, because Vercel may run several copies at once
    - **direct** (no `-pooler`): used by migrations only
@@ -36,7 +36,7 @@ runs without it.
 
 Every merge to `main` is deployed by the `deploy` job in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml),
 after the `test` and `web-e2e` jobs pass. It copies the settings below to the Vercel project, applies pending
-migrations, deploys that commit, and waits until the new deployment's `/health` reports the database and OPA ok.
+migrations, deploys that commit, and waits until `/health` on `APP_URL` reports the database and OPA ok.
 Vercel's own Git deployments are off (`git.deploymentEnabled` in `vercel.json`), so nothing deploys untested or twice.
 
 In **Settings → Environments → production**, add these. GitHub hides secrets in logs but not variables, and this
@@ -72,10 +72,6 @@ repository's logs are public, so keep each one in the right list.
 Do not set `PORT` (the image listens on 80, where Vercel sends requests) or `OPA_URL` (the bundled OPA is used). Never
 reuse the secrets from your local `.env`.
 
-The health check reaches the new deployment with `vercel curl`. On its first run that adds a *Protection Bypass for
-Automation* secret to the Vercel project, because Vercel puts new deployment addresses behind a login by default. You can
-see or revoke it in the project's **Settings → Deployment Protection**; the next deploy adds it again.
-
 To change a setting, edit it in GitHub and re-run the `deploy` job from the Actions tab. A value edited in Vercel is
 replaced by the next deploy. To turn an optional setting off, delete it in both GitHub and Vercel.
 
@@ -83,6 +79,8 @@ Migrations run before the new version is live, so the old version briefly runs a
 additive: add a column in one deploy, and drop what it replaces in a later one.
 
 ## 4. Point opa.pengopal.com at it
+
+On a first setup, the deploy job's health check fails until this is done; the deployment itself is fine.
 
 1. In the Vercel project, open **Settings → Domains** and add `opa.pengopal.com`.
 2. At the DNS provider for `pengopal.com`, replace the `opa` record that points at Railway with the record Vercel shows.
