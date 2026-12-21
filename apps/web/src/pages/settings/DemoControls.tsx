@@ -45,7 +45,7 @@ export function DemoControls() {
     <SettingsSection id="demo" title="Demo" description="Show the product live: send simulated requests, or put everything back the way it started.">
         <div className="flex items-center gap-3">
           <Switch id="demo-traffic" checked={on} disabled={toggle.isPending} onCheckedChange={(v) => toggle.mutate(v)} />
-          <Label htmlFor="demo-traffic">Simulate traffic (about 1 request a second)</Label>
+          <Label htmlFor="demo-traffic">Simulate traffic (about 1 request every 3 seconds)</Label>
           {on && traffic.data?.endsAt && <span className="text-sm text-muted-foreground">stops {formatRelative(traffic.data.endsAt)}</span>}
         </div>
         <AlertDialog>

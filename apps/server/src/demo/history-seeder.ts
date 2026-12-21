@@ -27,7 +27,7 @@ function pickWeighted<T>(rng: () => number, items: T[], weight: (t: T) => number
 }
 
 /**
- * Writes ~3,000 backdated decisions over the last 14 UTC days (weekday-heavy, business-hours peak)
+ * Writes ~300 backdated decisions over the last 14 UTC days (weekday-heavy, business-hours peak)
  * plus matching UsageDaily rows. Decisions are evaluated by the real policies in OPA, one query per
  * policy through a temporary `_seed` module, so the history agrees with the rules on screen.
  */
@@ -46,7 +46,7 @@ export class HistorySeeder {
     for (let back = DAYS - 1; back >= 0; back--) {
       const dayStart = todayStart - back * DAY_MS;
       const weekend = [0, 6].includes(new Date(dayStart).getUTCDay());
-      const count = Math.round((weekend ? 110 : 250) * (0.85 + 0.3 * rng()));
+      const count = Math.round((weekend ? 11 : 25) * (0.85 + 0.3 * rng()));
       const dayEnd = back === 0 ? now : dayStart + DAY_MS - 1;
       for (let i = 0; i < count; i++) {
         const hour = pickWeighted(rng, HOUR_WEIGHTS.map((w, h) => ({ w, h })), (x) => x.w).h;

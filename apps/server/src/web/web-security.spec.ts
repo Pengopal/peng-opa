@@ -1,9 +1,9 @@
 import express from "express";
 import request from "supertest";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { serveWebApp, useSecurityHeaders } from "./web-security.js";
+import { SECURITY_HEADERS, serveWebApp, useSecurityHeaders } from "./web-security.js";
 
 function app() {
   const dist = mkdtempSync(join(tmpdir(), "web-"));
@@ -42,4 +42,10 @@ test("scanners asking for secrets and server files get a 404, not the app", asyn
     expect(res.text).not.toContain("app");
   }
   expect((await request(app()).get("/robots.txt")).status).toBe(200);
+});
+
+test("vercel.json sends the web app with the same security headers", () => {
+  const { services } = JSON.parse(readFileSync(join(import.meta.dirname, "../../../../vercel.json"), "utf8"));
+  const everywhere = services.web.headers.find((h: { source: string }) => h.source === "/(.*)").headers as { key: string; value: string }[];
+  expect(Object.fromEntries(everywhere.map((h) => [h.key, h.value]))).toEqual(SECURITY_HEADERS);
 });

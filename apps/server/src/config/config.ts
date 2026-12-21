@@ -11,7 +11,7 @@ export interface AppConfig {
   rateLimitRps: number;
   demoPublic: boolean;
   smtpUrl?: string;
-  /** Resend API key; preferred over SMTP (Railway blocks outbound SMTP on most plans). */
+  /** Resend API key; preferred over SMTP. */
   resendApiKey?: string;
   /** Sender for emails, e.g. "peng-opa <no-reply@pengopal.com>". Required with RESEND_API_KEY. */
   mailFrom?: string;

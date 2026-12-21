@@ -155,16 +155,17 @@ flowchart LR
   subgraph Node["One Node process"]
     API["NestJS API<br/>auth · policies · decisions"]
     Compiler["Rego compiler"]
-    Gateway["OPA gateway<br/>push + sync every 60 s"]
+    Gateway["OPA gateway<br/>load on demand"]
     API --> Compiler --> Gateway
   end
   Gateway -- "PUT /v1/policies" --> OPA["OPA 1.11<br/>127.0.0.1, token auth"]
   API -- "Prisma" --> PG[("PostgreSQL")]
 ```
 
-There is no Docker. The NestJS process serves the API and the built web app, and starts the bundled OPA binary as a
+Running it locally needs no Docker. The NestJS process serves the API and the built web app, and starts the bundled OPA binary as a
 supervised child process (restarted with backoff if it crashes). Rules are stored as structured JSON, compiled to Rego
-on publish, and pushed to OPA; a sync loop re-pushes anything OPA is missing after a restart. Decisions are written to
+on publish, and pushed to OPA; before each decision the server checks that OPA holds the live version, and loads it
+if not (after a restart, or a publish on another copy of the server). Decisions are written to
 an audit log asynchronously, so logging never slows a decision down. The full design is in the
 [design spec](docs/superpowers/specs/2026-11-11-peng-opa-design.md).
 
@@ -220,7 +221,7 @@ Batches, error codes and retry advice are in [Connect your app](docs/guides/conn
 ## Documentation
 
 - [Setting up locally](docs/SETUP.md): requirements, configuration, tests and running in production
-- [Deploying to Railway](docs/DEPLOY.md): the hosted setup behind opa.pengopal.com
+- [Deploying to Vercel](docs/DEPLOY.md): the hosted setup behind opa.pengopal.com
 - Guides: [Writing policies](docs/guides/writing-policies.md) · [Connect your app](docs/guides/connect-your-app.md)
 - [Demo script](docs/demo-script.md): a ten-minute walkthrough of the demo workspace
 - [Known issues](docs/known-issues.md): limits of v1 and findings deferred from review
