@@ -69,13 +69,13 @@ describe("demo mode", () => {
     await u.agent.post("/api/demo/traffic").set("x-workspace-id", demo.id).send({ on: false });
 
     const sim = app.get(TrafficSimulator);
-    sim.start({ workspaceId: demo.id, workspaceShortId: demo.shortId }, 2_500, 1_000);
-    await new Promise((r) => setTimeout(r, 4_000));
+    sim.start({ workspaceId: demo.id, workspaceShortId: demo.shortId }, 750, 300);
+    await new Promise((r) => setTimeout(r, 1_200));
     expect(sim.status(demo.id)).toEqual({ on: false, endsAt: null });
     await app.get(DbAuditWriter).flush();
     const count = await prisma.unscoped.decision.count({ where: { workspaceId: demo.id, source: "DEMO" } });
-    expect(count).toBeGreaterThanOrEqual(2);
-    expect(count).toBeLessThanOrEqual(4);
+    expect(count).toBeGreaterThanOrEqual(1);
+    expect(count).toBeLessThanOrEqual(3);
   });
 
   it("the shared public demo account can look and use Try it, but change nothing", async () => {

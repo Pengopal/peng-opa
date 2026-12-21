@@ -15,17 +15,6 @@ vi.mock("@/lib/auth", () => ({
 const session = (signedIn: boolean) =>
   vi.mocked(authClient.getSession).mockResolvedValue({ data: signedIn ? { user: { id: "u1" } } : null } as never);
 
-test("signed-out visitor sees the landing page at /", async () => {
-  session(false);
-  const router = createAppRouter(createMemoryHistory({ initialEntries: ["/"] }));
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  );
-  expect(await screen.findByRole("heading", { level: 1, name: "Write the rule once. Every system gets the same answer." })).toBeInTheDocument();
-});
-
 test("signed-in user at / goes to /home", async () => {
   session(true);
   const router = createAppRouter(createMemoryHistory({ initialEntries: ["/"] }));

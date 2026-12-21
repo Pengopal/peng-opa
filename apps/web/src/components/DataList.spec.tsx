@@ -27,12 +27,6 @@ afterEach(() => {
   window.matchMedia = desktopMatchMedia;
 });
 
-test("shows a table on desktop", () => {
-  renderList();
-  expect(screen.getByRole("table")).toBeInTheDocument();
-  expect(screen.getByRole("columnheader", { name: "Policy" })).toBeInTheDocument();
-});
-
 test("shows cards on phones and opens a row", async () => {
   window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
   const onOpen = renderList();

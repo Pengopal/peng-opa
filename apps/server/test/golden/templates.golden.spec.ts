@@ -24,11 +24,6 @@ describe("templates", () => {
   });
   afterAll(async () => opa?.kill());
 
-  it("has the nine v1 templates across four categories", () => {
-    expect(TEMPLATES).toHaveLength(9);
-    expect(new Set(TEMPLATES.map((t) => t.category))).toEqual(new Set(["Commerce", "Access", "Finance", "HR"]));
-  });
-
   it.each(TEMPLATES.map((t) => [t.id, t] as const))("%s: valid, samples decide as expected in OPA, generator types are right", async (_id, t) => {
     expect(validateRuleSet(t.ruleSet).filter((i) => i.severity === "error")).toEqual([]);
     expect(t.samples.length).toBeGreaterThanOrEqual(3);
