@@ -26,52 +26,61 @@ runs without it.
 ## 2. Create the Vercel project
 
 1. Import `Pengopal/peng-opa` in Vercel, or run `vercel link` in a checkout. Keep the root directory at the repository
-   root, so `vercel.json` is found.
-2. In **Settings → Environment Variables**, add these for **Production**:
+   root, so `vercel.json` is found. The app's settings do not need to be entered in Vercel: the deploy job copies them
+   from GitHub (section 3).
+2. Create a token in **Account Settings → Tokens**, limited to the team that owns the project.
+3. Note the ids: the project id is in the project's **Settings → General**, the team id in the team's
+   **Settings → General**. After `vercel link`, both are also in `.vercel/project.json`.
 
-| Variable | Value |
+## 3. Add the settings to GitHub
+
+Every merge to `main` is deployed by the `deploy` job in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml),
+after the `test` and `web-e2e` jobs pass. It copies the settings below to the Vercel project, applies pending
+migrations, deploys that commit, and waits until the new deployment's `/health` reports the database and OPA ok.
+Vercel's own Git deployments are off (`git.deploymentEnabled` in `vercel.json`), so nothing deploys untested or twice.
+
+In **Settings → Environments → production**, add these. GitHub hides secrets in logs but not variables, and this
+repository's logs are public, so keep each one in the right list.
+
+**Secrets**
+
+| Name | Value |
 |---|---|
-| `DATABASE_URL` | Neon's **pooled** connection string, with `?sslmode=require` |
-| `APP_URL` | `https://opa.pengopal.com` |
+| `VERCEL_TOKEN` | The Vercel token |
+| `DIRECT_DATABASE_URL` | Neon's **direct** connection string, for migrations |
+| `DATABASE_URL` | Neon's **pooled** connection string, for the app, with `?sslmode=require` |
 | `BETTER_AUTH_SECRET` | A new random string of 32+ characters (for example `openssl rand -base64 48`) |
 | `OPA_TOKEN` | Another new random string |
-| `RATE_LIMIT_RPS` | Optional, default 50 (per running copy, see below) |
-| `DEMO_PUBLIC` | Optional: `true` for the shared read-only demo on the sign-in page |
-| `RESEND_API_KEY`, `MAIL_FROM` | Optional: send invite emails through Resend (see below) |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional: "Continue with Google" |
-| `TENANTRY_ISSUER`, `TENANTRY_CLIENT_ID`, `TENANTRY_CLIENT_SECRET` | Optional: "Sign in with Tenantry" (see below) |
+| `RESEND_API_KEY` | Optional: send invite emails through Resend (see below) |
+| `GOOGLE_CLIENT_SECRET` | Optional: "Continue with Google" (see below) |
+| `TENANTRY_CLIENT_SECRET` | Optional: "Sign in with Tenantry" (see below) |
+
+**Variables**
+
+| Name | Value |
+|---|---|
+| `VERCEL_ORG_ID` | The team id (`team_…`) |
+| `VERCEL_PROJECT_ID` | The project id (`prj_…`) |
+| `APP_URL` | `https://opa.pengopal.com` |
+| `MAIL_FROM` | Required with `RESEND_API_KEY` |
+| `GOOGLE_CLIENT_ID` | Optional, with `GOOGLE_CLIENT_SECRET` |
+| `TENANTRY_ISSUER`, `TENANTRY_CLIENT_ID` | Optional, with `TENANTRY_CLIENT_SECRET` |
 | `POSTHOG_KEY` | Optional: product analytics, the PostHog project key `phc_…` (EU cloud; see the README) |
+| `DEMO_PUBLIC` | Optional: `true` for the shared read-only demo on the sign-in page |
+| `RATE_LIMIT_RPS` | Optional, default 50 (per running copy, see below) |
 
 Do not set `PORT` (the image listens on 80, where Vercel sends requests) or `OPA_URL` (the bundled OPA is used). Never
 reuse the secrets from your local `.env`.
 
-## 3. Connect GitHub Actions
+The health check reaches the new deployment with `vercel curl`. On its first run that adds a *Protection Bypass for
+Automation* secret to the Vercel project, because Vercel puts new deployment addresses behind a login by default. You can
+see or revoke it in the project's **Settings → Deployment Protection**; the next deploy adds it again.
 
-Every merge to `main` is deployed by the `deploy` job in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml),
-after the `test` and `web-e2e` jobs pass. It applies pending migrations, deploys that commit, and waits for `/health`.
-Vercel's own Git deployments are off (`git.deploymentEnabled` in `vercel.json`), so nothing deploys untested or twice.
-
-One-time setup:
-
-1. **Vercel: create a token** in **Account Settings → Tokens**, limited to the team that owns the project.
-2. **Vercel: note the ids.** The project id is in the project's **Settings → General**, the team id in the team's
-   **Settings → General**. After `vercel link`, both are also in `.vercel/project.json`.
-3. **GitHub:** in **Settings → Environments → production**, add:
-
-   | Kind | Name | Value |
-   |---|---|---|
-   | Secret | `VERCEL_TOKEN` | the token from step 1 |
-   | Secret | `DIRECT_DATABASE_URL` | Neon's **direct** connection string |
-   | Variable | `VERCEL_ORG_ID` | the team id (`team_…`) |
-   | Variable | `VERCEL_PROJECT_ID` | the project id (`prj_…`) |
-   | Variable | `APP_URL` | `https://opa.pengopal.com` (optional: the job then waits for `/health` to report db and OPA ok) |
-
-4. Delete the old `RAILWAY_TOKEN` secret and `RAILWAY_SERVICE` variable.
+To change a setting, edit it in GitHub and re-run the `deploy` job from the Actions tab. A value edited in Vercel is
+replaced by the next deploy. To turn an optional setting off, delete it in both GitHub and Vercel.
 
 Migrations run before the new version is live, so the old version briefly runs against the new schema. Keep them
 additive: add a column in one deploy, and drop what it replaces in a later one.
-
-To deploy again by hand, re-run the `deploy` job from the Actions tab.
 
 ## 4. Point opa.pengopal.com at it
 
@@ -114,7 +123,7 @@ Point monitors at `/` instead, or check rarely.
    `pengopal.com`, then click **Verify**. Wait until the domain shows **Verified**.
 3. Open **API Keys → Create API Key**, with **Sending access** restricted to that domain. Copy the key (`re_…`); it
    is shown once.
-4. In Vercel, set `RESEND_API_KEY` to the key and `MAIL_FROM` to a sender on the verified domain, for example
+4. In GitHub, set the secret `RESEND_API_KEY` to the key and the variable `MAIL_FROM` to a sender on the verified domain, for example
    `peng-opa <no-reply@pengopal.com>`. The app refuses to start with a key but no `MAIL_FROM`.
 5. After the redeploy, invite someone from **Settings → Members**. The dialog says the email was sent; if Resend
    rejects it, the server log shows why and the invite link can still be copied.
@@ -133,15 +142,15 @@ Point monitors at `/` instead, or check rarely.
    | Authorised redirect URIs | `https://opa.pengopal.com/api/auth/callback/google` |
 
    For local development, also add `http://localhost:5180` and `http://localhost:5180/api/auth/callback/google`.
-3. Copy the client ID and secret into Vercel as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. After the redeploy,
+3. In GitHub, set the variable `GOOGLE_CLIENT_ID` and the secret `GOOGLE_CLIENT_SECRET`. After the redeploy,
    the sign-in page shows **Continue with Google**.
 
 ## Sign in with Tenantry
 
 Tenantry's platform realm has a `pengopa` client for `https://opa.pengopal.com` (Tenantry ADR-0032). Its secret is
-`PENGOPA_CLIENT_SECRET` in the Tenantry VM's `/opt/tenantry/.env`. Set in Vercel:
+`PENGOPA_CLIENT_SECRET` in the Tenantry VM's `/opt/tenantry/.env`. Set in GitHub, the last one as a secret:
 
-| Variable | Value |
+| Name | Value |
 |---|---|
 | `TENANTRY_ISSUER` | `https://auth.tenantry.pengopal.com/realms/platform` |
 | `TENANTRY_CLIENT_ID` | `pengopa` |
