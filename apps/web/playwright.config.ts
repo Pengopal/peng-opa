@@ -13,7 +13,8 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   reporter: [["list"]],
-  use: { baseURL: `http://localhost:${PORT}`, trace: "retain-on-failure" },
+  // GitHub's runners come with Chrome, so CI does not download a browser.
+  use: { baseURL: `http://localhost:${PORT}`, channel: process.env.CI ? "chrome" : undefined, trace: "retain-on-failure" },
   projects: [
     { name: "chromium", testIgnore: /mobile\.spec\.ts/, use: { ...devices["Desktop Chrome"], viewport: { width: 1400, height: 900 } } },
     { name: "mobile", testMatch: /mobile\.spec\.ts/, use: { ...devices["Desktop Chrome"], viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },

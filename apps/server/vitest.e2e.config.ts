@@ -8,7 +8,7 @@ export default defineConfig({
     include: ["test/**/*.spec.ts"],
     testTimeout: 60_000,
     hookTimeout: 120_000,
-    fileParallelism: false,
+    maxWorkers: 3, // each file has its own schema and OPA
     setupFiles: ["test/support/load-env.ts"],
   },
 });
